@@ -90,4 +90,20 @@ describe("FrameTicker", () => {
     expect(resumeTick.shouldRender).toBe(true);
     expect(resumeTick.dt).toBe(0);
   });
+
+  it("accumulates dt matching exact wall-clock time at 60 FPS without double-counting remainders", () => {
+    const ticker = new FrameTicker({ fpsCap: 60 });
+    let totalDt = 0;
+
+    // Simulate 10 seconds with uneven frame intervals (e.g. ~25ms / 40 FPS real render time)
+    const durationMs = 10_000;
+    for (let t = 0; t <= durationMs; t += 25) {
+      const res = ticker.tick(t);
+      if (res.shouldRender) {
+        totalDt += res.dt;
+      }
+    }
+
+    expect(totalDt).toBeCloseTo(durationMs / 1000, 3);
+  });
 });

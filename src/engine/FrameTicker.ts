@@ -25,6 +25,7 @@ export class FrameTicker {
   private _targetInterval: number;
   private _maxDelta: number;
   private _lastFrameTime: number | null = null;
+  private _lastRenderTime: number | null = null;
   private _isPaused = false;
 
   constructor(options: FrameTickerOptions = {}) {
@@ -64,10 +65,12 @@ export class FrameTicker {
   public resume(): void {
     this._isPaused = false;
     this._lastFrameTime = null;
+    this._lastRenderTime = null;
   }
 
   public reset(): void {
     this._lastFrameTime = null;
+    this._lastRenderTime = null;
   }
 
   /**
@@ -80,8 +83,9 @@ export class FrameTicker {
       return { shouldRender: false, dt: 0 };
     }
 
-    if (this._lastFrameTime === null) {
+    if (this._lastFrameTime === null || this._lastRenderTime === null) {
       this._lastFrameTime = now;
+      this._lastRenderTime = now;
       return { shouldRender: true, dt: 0 };
     }
 
@@ -90,8 +94,12 @@ export class FrameTicker {
       return { shouldRender: false, dt: 0 };
     }
 
-    const rawDt = elapsed / 1000;
+    // Compute dt from true wall-clock time since the last rendered frame so
+    // phase-alignment remainders for FPS pacing are never double-counted.
+    const rawDt = Math.max(0, (now - this._lastRenderTime) / 1000);
     const dt = Math.min(rawDt, this._maxDelta);
+
+    this._lastRenderTime = now;
 
     if (elapsed >= this._targetInterval * 3) {
       this._lastFrameTime = now;

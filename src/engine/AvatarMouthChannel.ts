@@ -28,10 +28,12 @@ export class AvatarMouthChannel {
   private readonly externalVisemes: Partial<Record<MouthVisemeName, number>> =
     {};
   private readonly unlistenSpeechEvent: UnlistenFn | null = null;
+  private readonly ownsSpeech: boolean;
   private externalActive = false;
   private hasExternalVisemes = false;
 
   constructor(options: AvatarMouthChannelOptions) {
+    this.ownsSpeech = !options.speechController;
     if (options.speechController) {
       this.speech = options.speechController;
       this.unlistenSpeechEvent = this.speech.onEvent(options.emitEvent);
@@ -153,6 +155,8 @@ export class AvatarMouthChannel {
 
   public dispose(): void {
     this.unlistenSpeechEvent?.();
-    this.speech.dispose();
+    if (this.ownsSpeech) {
+      this.speech.dispose();
+    }
   }
 }

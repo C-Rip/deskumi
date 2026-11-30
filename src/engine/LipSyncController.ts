@@ -38,11 +38,13 @@ export class LipSyncController implements System {
   private readonly cueVisemes: VisemeName[] = [];
   private readonly cueWeights: number[] = [];
   private cueCursor = 0;
+  private cueUnsorted = false;
 
   private readonly rmsStarts: number[] = [];
   private readonly rmsEnds: number[] = [];
   private readonly rmsWeights: number[] = [];
   private rmsCursor = 0;
+  private rmsUnsorted = false;
 
   private readonly weights: Record<MouthVisemeName, number> = {
     aa: 0,
@@ -100,7 +102,10 @@ export class LipSyncController implements System {
     const firstStartSec = startTimeSec + Math.max(0, sorted[0].t) / 1000;
     const prevLen = this.cueStarts.length;
     if (prevLen > 0) {
-      if (this.cueStarts[prevLen - 1] > firstStartSec) this.cueCursor = 0;
+      if (this.cueStarts[prevLen - 1] > firstStartSec) {
+        this.cueCursor = 0;
+        this.cueUnsorted = true;
+      }
       if (this.cueEnds[prevLen - 1] > firstStartSec) {
         this.cueEnds[prevLen - 1] = Math.max(
           this.cueStarts[prevLen - 1],
@@ -163,6 +168,7 @@ export class LipSyncController implements System {
       this.rmsStarts[this.rmsStarts.length - 1] > windows[0].startSec
     ) {
       this.rmsCursor = 0;
+      this.rmsUnsorted = true;
     }
 
     for (let i = 0; i < windows.length; i++) {
@@ -228,8 +234,10 @@ export class LipSyncController implements System {
     }
     let matchedCue = -1;
     for (let i = this.cueCursor; i < this.cueStarts.length; i++) {
-      if (this.cueStarts[i] > audioTimeSec) break;
-      if (audioTimeSec < this.cueEnds[i]) matchedCue = i;
+      if (!this.cueUnsorted && this.cueStarts[i] > audioTimeSec) break;
+      if (this.cueStarts[i] <= audioTimeSec && audioTimeSec < this.cueEnds[i]) {
+        matchedCue = i;
+      }
     }
     if (matchedCue !== -1) {
       this.activeFlag = true;
@@ -247,8 +255,10 @@ export class LipSyncController implements System {
     }
     let matchedRms = -1;
     for (let i = this.rmsCursor; i < this.rmsStarts.length; i++) {
-      if (this.rmsStarts[i] > audioTimeSec) break;
-      if (audioTimeSec < this.rmsEnds[i]) matchedRms = i;
+      if (!this.rmsUnsorted && this.rmsStarts[i] > audioTimeSec) break;
+      if (this.rmsStarts[i] <= audioTimeSec && audioTimeSec < this.rmsEnds[i]) {
+        matchedRms = i;
+      }
     }
     if (matchedRms !== -1) {
       this.activeFlag = true;
@@ -262,10 +272,12 @@ export class LipSyncController implements System {
     this.cueVisemes.length = 0;
     this.cueWeights.length = 0;
     this.cueCursor = 0;
+    this.cueUnsorted = false;
     this.rmsStarts.length = 0;
     this.rmsEnds.length = 0;
     this.rmsWeights.length = 0;
     this.rmsCursor = 0;
+    this.rmsUnsorted = false;
     clearMouthVisemesMap(this.weights);
     this.activeFlag = false;
     this.lastEvaluatedTime = 0;

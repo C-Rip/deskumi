@@ -354,7 +354,29 @@ fn validate_manifest_permissions(raw_perms: &[String]) -> Result<Vec<String>, Ap
     Ok(validated)
 }
 
-pub fn load_plugin_from_dir(
+pub fn read_file_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, std::io::Error> {
+    use std::io::Read;
+    let file = fs::File::open(path)?;
+    let meta = file.metadata()?;
+    if meta.len() > max_bytes {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "File exceeds maximum allowed size",
+        ));
+    }
+    let mut buf = Vec::with_capacity(meta.len().min(max_bytes) as usize);
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut buf)?;
+    if buf.len() as u64 > max_bytes {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "File exceeds maximum allowed size",
+        ));
+    }
+    Ok(buf)
+}
+
+fn load_plugin_from_dir(
     plugins_dir: &Path,
     dir_name: &str,
 ) -> Result<(PluginInfo, Vec<ResolvedPluginAnimation>), AppError> {
@@ -368,17 +390,14 @@ pub fn load_plugin_from_dir(
             AppError::Plugin(format!("Invalid manifest.json for '{dir_name}': {e:?}"))
         })?;
 
-    let meta = fs::metadata(&canonical_manifest).map_err(|e| {
-        AppError::Plugin(format!("Cannot stat manifest.json for '{dir_name}': {e}"))
-    })?;
-    if meta.len() > MAX_MANIFEST_BYTES {
-        return Err(AppError::Plugin(format!(
-            "manifest.json for '{dir_name}' exceeds maximum size"
-        )));
-    }
-
-    let raw_bytes = fs::read(&canonical_manifest).map_err(|e| {
-        AppError::Plugin(format!("Cannot read manifest.json for '{dir_name}': {e}"))
+    let raw_bytes = read_file_bounded(&canonical_manifest, MAX_MANIFEST_BYTES).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::InvalidData {
+            AppError::Plugin(format!(
+                "manifest.json for '{dir_name}' exceeds maximum size"
+            ))
+        } else {
+            AppError::Plugin(format!("Cannot read manifest.json for '{dir_name}': {e}"))
+        }
     })?;
     let raw: RawPluginManifest = serde_json::from_slice(&raw_bytes)
         .map_err(|e| AppError::Plugin(format!("Invalid manifest.json for '{dir_name}': {e}")))?;
@@ -730,16 +749,13 @@ pub fn read_registered_animation_bytes_in_dir(
         return Err(AppError::Plugin(format!("Unknown animation id: {id}")));
     };
 
-    let meta = fs::metadata(&target_path)
-        .map_err(|e| AppError::Plugin(format!("Failed to stat animation '{id}': {e}")))?;
-    if meta.len() > MAX_VRMA_FILE_BYTES {
-        return Err(AppError::Plugin(format!(
-            "Animation '{id}' exceeds maximum allowed size"
-        )));
-    }
-
-    fs::read(&target_path)
-        .map_err(|e| AppError::Plugin(format!("Failed to read animation '{id}': {e}")))
+    read_file_bounded(&target_path, MAX_VRMA_FILE_BYTES).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::InvalidData {
+            AppError::Plugin(format!("Animation '{id}' exceeds maximum allowed size"))
+        } else {
+            AppError::Plugin(format!("Failed to read animation '{id}': {e}"))
+        }
+    })
 }
 
 fn mime_type_for_path(path: &Path) -> &'static str {
@@ -851,21 +867,23 @@ pub fn serve_plugin_request(
         Err(rej) => return reject_to_response(rej),
     };
 
-    let meta = match fs::metadata(&canonical_file) {
-        Ok(m) => m,
-        Err(_) => {
-            return reject_to_response(ProtocolReject::Internal("Failed to read file metadata"));
-        }
-    };
-    if meta.len() > MAX_PLUGIN_FILE_BYTES {
-        return reject_to_response(ProtocolReject::PayloadTooLarge("Plugin file too large"));
-    }
-
     let body = if is_head {
+        let meta = match fs::metadata(&canonical_file) {
+            Ok(m) => m,
+            Err(_) => {
+                return reject_to_response(ProtocolReject::Internal("Failed to read file metadata"));
+            }
+        };
+        if meta.len() > MAX_PLUGIN_FILE_BYTES {
+            return reject_to_response(ProtocolReject::PayloadTooLarge("Plugin file too large"));
+        }
         Vec::new()
     } else {
-        match fs::read(&canonical_file) {
+        match read_file_bounded(&canonical_file, MAX_PLUGIN_FILE_BYTES) {
             Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                return reject_to_response(ProtocolReject::PayloadTooLarge("Plugin file too large"));
+            }
             Err(_) => {
                 return reject_to_response(ProtocolReject::Internal("Failed to read plugin file"));
             }

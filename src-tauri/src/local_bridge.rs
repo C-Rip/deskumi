@@ -575,8 +575,8 @@ impl LocalBridgeState {
         let _guard = self.lifecycle_lock.lock().await;
         let new_token = generate_bridge_token()?;
 
-        let (port, path, old_reset_tx) = {
-            let mut inner = self
+        let (port, path) = {
+            let inner = self
                 .inner
                 .lock()
                 .map_err(|_| AppError::Platform("Bridge state mutex poisoned".to_string()))?;
@@ -592,20 +592,27 @@ impl LocalBridgeState {
                 .bridge_file_path
                 .clone()
                 .ok_or_else(|| AppError::Platform("Bridge file path missing".to_string()))?;
-
-            let (new_reset_tx, _) = watch::channel(false);
-            let old_reset_tx = inner.clients_reset_tx.replace(new_reset_tx);
-            inner.token = Some(new_token.clone());
-            (port, path, old_reset_tx)
+            (port, path)
         };
 
         let discovery = BridgeDiscoveryFile {
             version: BRIDGE_PROTOCOL_VERSION,
             pid: std::process::id(),
             port,
-            token: new_token,
+            token: new_token.clone(),
         };
         write_bridge_file_atomic(&path, &discovery)?;
+
+        let old_reset_tx = {
+            let mut inner = self
+                .inner
+                .lock()
+                .map_err(|_| AppError::Platform("Bridge state mutex poisoned".to_string()))?;
+            let (new_reset_tx, _) = watch::channel(false);
+            let old_reset_tx = inner.clients_reset_tx.replace(new_reset_tx);
+            inner.token = Some(new_token);
+            old_reset_tx
+        };
 
         if let Some(tx) = old_reset_tx {
             let _ = tx.send(true);
@@ -727,8 +734,11 @@ async fn run_accept_loop(
                 match accept_res {
                     Ok((stream, _peer)) => stream,
                     Err(err) => {
-                        log::warn!("Local bridge accept error: {err}");
-                        break;
+                        log::warn!("Local bridge accept error (retrying): {err}");
+                        tokio::select! {
+                            _ = wait_for_true(&mut shutdown_rx) => break,
+                            _ = tokio::time::sleep(Duration::from_millis(50)) => continue,
+                        }
                     }
                 }
             }
@@ -1033,11 +1043,19 @@ async fn run_client_loop(
     loop {
         tokio::select! {
             _ = wait_for_true(shutdown_rx) => {
-                let _ = close_with_reason(ws_stream, "Bridge stopped").await;
+                let _ = tokio::time::timeout(
+                    Duration::from_millis(500),
+                    close_with_reason(ws_stream, "Bridge stopped"),
+                )
+                .await;
                 break;
             }
             _ = wait_for_true(reset_rx) => {
-                let _ = close_with_reason(ws_stream, "Token rotated").await;
+                let _ = tokio::time::timeout(
+                    Duration::from_millis(500),
+                    close_with_reason(ws_stream, "Token rotated"),
+                )
+                .await;
                 break;
             }
             maybe_out = outbound_rx.recv() => {

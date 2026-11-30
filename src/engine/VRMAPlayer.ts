@@ -131,6 +131,11 @@ export class VRMAPlayer {
   private currentClip: THREE.AnimationClip | null = null;
   private currentAnimation: VRMAnimation | null = null;
   private fadeOutRemaining = 0;
+  private fadingOutClips: Array<{
+    action: THREE.AnimationAction;
+    clip: THREE.AnimationClip;
+    remaining: number;
+  }> = [];
   private isDisposed = false;
 
   private readonly onFinishedListener: (event: {
@@ -233,12 +238,29 @@ export class VRMAPlayer {
     if (prevAction && prevAction !== nextAction && prevAction.isRunning()) {
       if (fadeInDuration > 0) {
         prevAction.fadeOut(fadeInDuration);
+        if (prevClip && prevClip !== clip) {
+          this.fadingOutClips.push({
+            action: prevAction,
+            clip: prevClip,
+            remaining: fadeInDuration
+          });
+        }
         nextAction.fadeIn(fadeInDuration);
       } else {
         prevAction.stop();
+        if (prevClip && prevClip !== clip) {
+          this.mixer.uncacheAction(prevClip, this.vrm.scene);
+          this.mixer.uncacheClip(prevClip);
+        }
       }
-    } else if (fadeInDuration > 0) {
-      nextAction.fadeIn(fadeInDuration);
+    } else {
+      if (prevClip && prevClip !== clip) {
+        this.mixer.uncacheAction(prevClip, this.vrm.scene);
+        this.mixer.uncacheClip(prevClip);
+      }
+      if (fadeInDuration > 0) {
+        nextAction.fadeIn(fadeInDuration);
+      }
     }
 
     nextAction.play();
@@ -288,6 +310,21 @@ export class VRMAPlayer {
 
     this.mixer.update(dt);
 
+    if (this.fadingOutClips.length > 0) {
+      const stillFading: typeof this.fadingOutClips = [];
+      for (const entry of this.fadingOutClips) {
+        entry.remaining -= dt;
+        if (entry.remaining <= 0) {
+          entry.action.stop();
+          this.mixer.uncacheAction(entry.clip, this.vrm.scene);
+          this.mixer.uncacheClip(entry.clip);
+        } else {
+          stillFading.push(entry);
+        }
+      }
+      this.fadingOutClips = stillFading;
+    }
+
     if (this.fadeOutRemaining > 0) {
       this.fadeOutRemaining -= dt;
       if (this.fadeOutRemaining <= 0) {
@@ -304,6 +341,12 @@ export class VRMAPlayer {
       return;
     }
     this.isDisposed = true;
+    for (const entry of this.fadingOutClips) {
+      entry.action.stop();
+      this.mixer.uncacheAction(entry.clip, this.vrm.scene);
+      this.mixer.uncacheClip(entry.clip);
+    }
+    this.fadingOutClips = [];
     this.clearCurrentAction();
     this.mixer.removeEventListener("finished", this.onFinishedListener);
     this.mixer.stopAllAction();

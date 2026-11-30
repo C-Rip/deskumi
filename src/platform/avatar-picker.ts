@@ -11,9 +11,13 @@ import { AnimationSystem } from "../engine/AnimationSystem";
 import type { AvatarController } from "../engine/AvatarController";
 import { LookAtSystem } from "../engine/LookAtSystem";
 import { ReactionSystem } from "../engine/ReactionSystem";
-import { AvatarInputRegionSystem } from "./input-region";
+import {
+  AvatarInputRegionSystem,
+  defaultInputRegionManager
+} from "./input-region";
 import { GlobalCursorLookAtSystem } from "./global-cursor";
 import { defaultConfigManager } from "./store";
+import { applyAvatarTransform } from "./window-frame";
 import type { SceneManager } from "../engine/SceneManager";
 
 /**
@@ -80,14 +84,18 @@ export async function loadAvatarModel(
     pathOrUrl.startsWith("./assets/");
 
   if (isTauri() && !isWebOrAsset) {
+    let blobUrl: string | undefined;
     try {
       // Read local file through Tauri FS plugin and convert to ObjectURL
       const bytes = await readFile(pathOrUrl);
       const blob = new Blob([bytes], { type: "application/octet-stream" });
-      const blobUrl = URL.createObjectURL(blob);
+      blobUrl = URL.createObjectURL(blob);
       const vrm = await loadVRM(blobUrl);
       return { vrm, blobUrl };
     } catch (fsError) {
+      if (blobUrl) {
+        URL.revokeObjectURL(blobUrl);
+      }
       console.warn(
         `[deskumi] Failed to read ${pathOrUrl} via Tauri fs, falling back to direct load:`,
         fsError
@@ -284,9 +292,11 @@ export async function pickAndSwitchAvatar(
       controller
     );
     const config = defaultConfigManager.get();
-    if (config.avatarScale) {
-      newContext.vrm.scene.scale.setScalar(config.avatarScale);
-    }
+    applyAvatarTransform(
+      newContext,
+      config.avatarScale ?? 1.0,
+      config.avatarOffsetY ?? 0
+    );
     setCurrentContext(newContext);
 
     // Save to configuration store
@@ -333,6 +343,9 @@ export async function clearAvatar(
   } else {
     avatarController?.detachAvatar({ emitEvent: true });
   }
+
+  // Keep empty window click-through (passthrough) rather than full-window click blocking
+  void defaultInputRegionManager.setImmediate([]);
 
   // Remove saved avatarPath from store
   await defaultConfigManager.delete("avatarPath");

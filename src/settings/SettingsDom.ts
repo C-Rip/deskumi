@@ -213,6 +213,26 @@ export function syncFpsDom(refs: SettingsDomRefs, config: AppConfig): void {
   });
 }
 
+export function syncFeatureTogglesDom(
+  refs: SettingsDomRefs,
+  config: AppConfig
+): void {
+  if (refs.devOverlayBtn) {
+    const active = Boolean(config.debugOverlay);
+    refs.devOverlayBtn.classList.toggle("active", active);
+    refs.devOverlayBtn.textContent = active
+      ? FEATURE_TOGGLE_COPY.debugOverlay.active
+      : FEATURE_TOGGLE_COPY.debugOverlay.inactive;
+  }
+  if (refs.windowInteractionBtn) {
+    const active = Boolean(config.windowInteraction);
+    refs.windowInteractionBtn.classList.toggle("active", active);
+    refs.windowInteractionBtn.textContent = active
+      ? FEATURE_TOGGLE_COPY.windowInteraction.active
+      : FEATURE_TOGGLE_COPY.windowInteraction.inactive;
+  }
+}
+
 export function syncSettingsDom(
   refs: SettingsDomRefs,
   config: AppConfig
@@ -221,4 +241,5 @@ export function syncSettingsDom(
   syncScaleDom(refs, config);
   syncFpsDom(refs, config);
   syncFrameDom(refs, config);
+  syncFeatureTogglesDom(refs, config);
 }

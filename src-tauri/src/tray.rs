@@ -192,7 +192,10 @@ pub fn toggle_main_window_visibility(app: &AppHandle) {
                     let _ = app_handle.run_on_main_thread(move || {
                         for widget in gtk::Window::list_toplevels() {
                             if let Some(win) = widget.dynamic_cast_ref::<gtk::Window>() {
-                                win.set_keep_above(true);
+                                let title = win.title().map(|t| t.to_string()).unwrap_or_default();
+                                if title == "Deskumi" {
+                                    win.set_keep_above(true);
+                                }
                             }
                         }
                     });

@@ -325,18 +325,41 @@ export class LookAtSystem implements System {
 
     // 4. Mouse event listeners
     this.onMouseMoveListener = (e: MouseEvent) => {
-      const width =
-        this.targetElement && "innerWidth" in this.targetElement
-          ? this.targetElement.innerWidth
-          : (this.targetElement as HTMLElement)?.clientWidth ||
-            (typeof window !== "undefined" ? window.innerWidth : 800);
-      const height =
-        this.targetElement && "innerHeight" in this.targetElement
-          ? this.targetElement.innerHeight
-          : (this.targetElement as HTMLElement)?.clientHeight ||
-            (typeof window !== "undefined" ? window.innerHeight : 600);
+      let localX = e.clientX;
+      let localY = e.clientY;
+      let width: number;
+      let height: number;
+      if (this.targetElement && "innerWidth" in this.targetElement) {
+        width = this.targetElement.innerWidth;
+        height = this.targetElement.innerHeight;
+      } else if (
+        this.targetElement &&
+        typeof (this.targetElement as HTMLElement).getBoundingClientRect ===
+          "function"
+      ) {
+        const rect = (
+          this.targetElement as HTMLElement
+        ).getBoundingClientRect();
+        localX = e.clientX - rect.left;
+        localY = e.clientY - rect.top;
+        width =
+          rect.width ||
+          (this.targetElement as HTMLElement).clientWidth ||
+          (typeof window !== "undefined" ? window.innerWidth : 800);
+        height =
+          rect.height ||
+          (this.targetElement as HTMLElement).clientHeight ||
+          (typeof window !== "undefined" ? window.innerHeight : 600);
+      } else {
+        width =
+          (this.targetElement as HTMLElement)?.clientWidth ||
+          (typeof window !== "undefined" ? window.innerWidth : 800);
+        height =
+          (this.targetElement as HTMLElement)?.clientHeight ||
+          (typeof window !== "undefined" ? window.innerHeight : 600);
+      }
 
-      const ndc = calcNdcFromMouse(e.clientX, e.clientY, width, height);
+      const ndc = calcNdcFromMouse(localX, localY, width, height);
       this.setCursorNdc(ndc.x, ndc.y);
     };
 

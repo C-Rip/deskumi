@@ -298,11 +298,17 @@ pub fn set_window_desktop_position(
         use gtk::glib::Cast;
         use gtk::traits::GtkWindowExt;
         use tauri::Manager;
+        if window.label() != "main" {
+            return Ok(());
+        }
         let app = window.app_handle().clone();
         app.run_on_main_thread(move || {
             for widget in gtk::Window::list_toplevels() {
                 if let Some(win) = widget.dynamic_cast_ref::<gtk::Window>() {
-                    win.move_(x, y);
+                    let title = win.title().map(|t| t.to_string()).unwrap_or_default();
+                    if title == "Deskumi" {
+                        win.move_(x, y);
+                    }
                 }
             }
         })

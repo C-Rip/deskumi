@@ -89,6 +89,7 @@ export class WindowFocusBridge {
   ) => Promise<() => void>;
 
   private activeMode: FocusMetadataMode;
+  private modeSyncQueue: Promise<void> = Promise.resolve();
   private unlisten: (() => void) | null = null;
   private lastForwardedKey: string | null = null;
   private started = false;
@@ -147,24 +148,28 @@ export class WindowFocusBridge {
   public async setGrantedScopes(
     scopes: Iterable<AvatarScope | string>
   ): Promise<void> {
-    if (this.disposed) {
-      return;
-    }
     const nextMode = computeFocusMetadataMode(scopes);
-    if (nextMode === this.activeMode) {
-      return;
-    }
-
-    this.activeMode = nextMode;
-    this.lastForwardedKey = null;
-    await this.setModeFn(nextMode);
-
-    if (this.started && !this.disposed && nextMode > 0) {
-      const current = await this.getMetadataFn();
-      if (!this.disposed) {
-        this.handleMetadata(current);
+    const run = this.modeSyncQueue.then(async () => {
+      if (this.disposed || nextMode === this.activeMode) {
+        return;
       }
-    }
+
+      await this.setModeFn(nextMode);
+      if (this.disposed) {
+        return;
+      }
+      this.activeMode = nextMode;
+      this.lastForwardedKey = null;
+
+      if (this.started && nextMode > 0) {
+        const current = await this.getMetadataFn();
+        if (!this.disposed && this.activeMode === nextMode) {
+          this.handleMetadata(current);
+        }
+      }
+    });
+    this.modeSyncQueue = run.catch(() => {});
+    return run;
   }
 
   public handleMetadata(raw: WindowFocusMetadata | null): void {

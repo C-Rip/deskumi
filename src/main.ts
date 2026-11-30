@@ -1,3 +1,5 @@
+import { isTauri } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import sampleAvatarUrl from "../assets/avatars/VRM1_Constraint_Twist_Sample.vrm";
 import {
   AvatarController,
@@ -55,6 +57,14 @@ const state: AppRuntimeState = {
 let isDragging = false;
 let savePositionTimeout: ReturnType<typeof setTimeout> | null = null;
 
+function scheduleSaveWindowPosition(): void {
+  if (savePositionTimeout !== null) clearTimeout(savePositionTimeout);
+  savePositionTimeout = setTimeout(() => {
+    savePositionTimeout = null;
+    void saveWindowPosition();
+  }, 200);
+}
+
 // Enable native window dragging with primary mouse button ONLY when dragging on avatar silhouette
 setupWindowDrag({
   threshold: 5,
@@ -64,15 +74,30 @@ setupWindowDrag({
   onDragStart: () => {
     isDragging = true;
     windowPerchController.notifyManualDrag();
+  },
+  onDragEnd: () => {
+    scheduleSaveWindowPosition();
+    setTimeout(() => {
+      isDragging = false;
+    }, 50);
   }
 });
 
+if (isTauri()) {
+  void getCurrentWindow()
+    .onMoved(() => {
+      if (isDragging) {
+        scheduleSaveWindowPosition();
+      }
+    })
+    .catch((err: unknown) => {
+      console.warn("[deskumi] Failed to subscribe to window onMoved:", err);
+    });
+}
+
 window.addEventListener("mouseup", () => {
   if (isDragging) {
-    if (savePositionTimeout !== null) clearTimeout(savePositionTimeout);
-    savePositionTimeout = setTimeout(() => {
-      void saveWindowPosition();
-    }, 200);
+    scheduleSaveWindowPosition();
   }
   setTimeout(() => {
     isDragging = false;

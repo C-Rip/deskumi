@@ -28,6 +28,8 @@ export class DebugOverlay {
 
   private cursorX = 0;
   private cursorY = 0;
+  private onMouseMove: ((e: MouseEvent) => void) | null = null;
+  private onMouseLeave: (() => void) | null = null;
   private hasCursor = false;
 
   private readonly _tempHeadPos = new THREE.Vector3();
@@ -81,15 +83,17 @@ export class DebugOverlay {
       this.overlayEl.querySelector<HTMLDivElement>("#debug-badge-info");
 
     // Track mouse on window
-    window.addEventListener("mousemove", (e: MouseEvent) => {
+    this.onMouseMove = (e: MouseEvent) => {
       this.cursorX = e.clientX;
       this.cursorY = e.clientY;
       this.hasCursor = true;
-    });
-
-    window.addEventListener("mouseleave", () => {
+    };
+    this.onMouseLeave = () => {
       this.hasCursor = false;
-    });
+    };
+
+    window.addEventListener("mousemove", this.onMouseMove);
+    window.addEventListener("mouseleave", this.onMouseLeave);
   }
 
   public setCursor(x: number, y: number, inside: boolean): void {
@@ -193,6 +197,14 @@ export class DebugOverlay {
   }
 
   public dispose(): void {
+    if (this.onMouseMove) {
+      window.removeEventListener("mousemove", this.onMouseMove);
+      this.onMouseMove = null;
+    }
+    if (this.onMouseLeave) {
+      window.removeEventListener("mouseleave", this.onMouseLeave);
+      this.onMouseLeave = null;
+    }
     if (this.overlayEl && this.overlayEl.parentElement) {
       this.overlayEl.parentElement.removeChild(this.overlayEl);
     }

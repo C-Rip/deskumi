@@ -199,6 +199,12 @@ export class PluginHost {
       entry.plugin.permissions,
       grantedPermissions
     );
+    const unchanged =
+      nextScopes.length === entry.grantedScopes.size &&
+      nextScopes.every((s) => entry.grantedScopes.has(s));
+    if (unchanged) {
+      return true;
+    }
     entry.grantedScopes = new Set(nextScopes);
     postPluginEnvelope(entry, {
       channel: PLUGIN_BRIDGE_CHANNEL,
@@ -220,7 +226,9 @@ export class PluginHost {
       }
     }
     for (const cfg of desiredById.values()) {
-      if (this.mounted.has(cfg.plugin.id)) {
+      const existing = this.mounted.get(cfg.plugin.id);
+      if (existing) {
+        existing.plugin = cfg.plugin;
         this.updatePluginPermissions(cfg.plugin.id, cfg.grantedPermissions);
         continue;
       }

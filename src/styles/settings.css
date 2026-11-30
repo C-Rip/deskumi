@@ -520,6 +520,11 @@ button.btn-danger:hover {
   box-sizing: border-box;
 }
 
+.preview-overlay-guide.guides-hidden {
+  outline: none;
+  box-shadow: none;
+}
+
 .preview-stage-canvas {
   width: 100%;
   height: 100%;

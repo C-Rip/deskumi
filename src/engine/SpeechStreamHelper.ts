@@ -56,6 +56,10 @@ export function scheduleChunkOnPlayback(
     return;
   }
 
+  if (chunk.byteLength > 0) {
+    stream.bufferedBytes = Math.max(0, stream.bufferedBytes - chunk.byteLength);
+  }
+
   if (chunk.visemes && chunk.visemes.length > 0) {
     const startSec = Math.max(audioOutput.currentTime, stream.visemeCursorSec);
     const maxVisemeT = chunk.visemes.reduce((m, k) => Math.max(m, k.t), 0);
@@ -115,12 +119,29 @@ export function activateStreamPlayback(
     }
   };
 
+  const finalizeIfEnded = (): void => {
+    if (stream.ended && stream.pendingChunks.length === 0) {
+      if (audioOutput.isSupported) {
+        audioOutput.endStream();
+      }
+      if (
+        stream.activeAudioChunks === 0 &&
+        (!audioOutput.isSupported ||
+          audioOutput.currentTime >= stream.audioEndTimeSec)
+      ) {
+        clearStreamState(stream, streamsById);
+        onFinish(false, "finished");
+      }
+    }
+  };
+
   if (!audioOutput.isSupported || audioOutput.isRunningNow) {
     if (audioOutput.isSupported) {
       audioOutput.startStream();
       stream.audioReady = true;
     }
     flush();
+    finalizeIfEnded();
     return;
   }
 
@@ -131,16 +152,7 @@ export function activateStreamPlayback(
       if (!isCurrent()) return;
       stream.audioReady = true;
       flush();
-      if (stream.ended && stream.pendingChunks.length === 0) {
-        audioOutput.endStream();
-        if (
-          stream.activeAudioChunks === 0 &&
-          audioOutput.currentTime >= stream.audioEndTimeSec
-        ) {
-          clearStreamState(stream, streamsById);
-          onFinish(false, "finished");
-        }
-      }
+      finalizeIfEnded();
     })
     .catch(() => {
       if (isCurrent()) {

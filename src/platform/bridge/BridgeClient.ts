@@ -60,6 +60,7 @@ export class BridgeClient {
     string,
     Set<AvatarEventType>
   >();
+  private readonly seenClientIds = new Set<string>();
   private unlistenInbound: (() => void) | null = null;
   private unlistenAvatarEvents: UnlistenFn | null = null;
   private started = false;
@@ -97,9 +98,14 @@ export class BridgeClient {
       this.publishEvent(event);
     });
     try {
-      this.unlistenInbound = await this.subscribeInboundFn((payload) => {
+      const unlisten = await this.subscribeInboundFn((payload) => {
         this.handleInbound(payload);
       });
+      if (this.disposed) {
+        unlisten();
+        return;
+      }
+      this.unlistenInbound = unlisten;
     } catch (err: unknown) {
       this.started = false;
       this.unlistenAvatarEvents?.();
@@ -154,9 +160,10 @@ export class BridgeClient {
     this.unlistenAvatarEvents?.();
     this.unlistenAvatarEvents = null;
 
-    for (const clientId of this.clientSubscriptions.keys()) {
+    for (const clientId of this.seenClientIds) {
       this.avatarController.cancelByOwner(clientId);
     }
+    this.seenClientIds.clear();
     this.clientSubscriptions.clear();
   }
 
@@ -167,11 +174,13 @@ export class BridgeClient {
     const clientId = msg.clientId;
 
     if (msg.kind === "clientDisconnected") {
+      this.seenClientIds.delete(clientId);
       this.clientSubscriptions.delete(clientId);
       this.avatarController.cancelByOwner(clientId);
       return;
     }
 
+    this.seenClientIds.add(clientId);
     if (msg.kind !== "command") return;
     const granted = [...this.grantedScopes];
     const validation = validateAvatarCommand(msg.envelope, this.limits, {
@@ -217,6 +226,7 @@ export class BridgeClient {
     }
 
     const { clientId, streamId, sampleRate, pcm } = decoded.value;
+    this.seenClientIds.add(clientId);
     const envelope: AvatarCommandEnvelope = {
       v: 1,
       cmd: {

@@ -144,7 +144,10 @@ export function setupRuntimeIntegrations(
 
   const getCaps = (): Promise<PlatformCaps> => {
     if (!cachedCapsPromise) {
-      cachedCapsPromise = runtimeDeps.getPlatformCaps();
+      cachedCapsPromise = runtimeDeps.getPlatformCaps().catch((err) => {
+        cachedCapsPromise = null;
+        throw err;
+      });
     }
     return cachedCapsPromise;
   };

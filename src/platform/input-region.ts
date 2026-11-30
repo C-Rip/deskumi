@@ -62,16 +62,12 @@ export class InputRegionManager {
   async setRegion(rects: Rect[] | null): Promise<void> {
     const normalized = normalizeRects(rects);
 
-    // If identical to what is already active, ignore
+    // If identical to what is already active, cancel any stale queued update and ignore
     if (areRectsEqual(normalized, this.lastAppliedRects)) {
-      if (this.pendingRects !== undefined) {
-        if (areRectsEqual(normalized, this.pendingRects)) {
-          this.pendingRects = undefined;
-          if (this.timerId !== null) {
-            clearTimeout(this.timerId);
-            this.timerId = null;
-          }
-        }
+      this.pendingRects = undefined;
+      if (this.timerId !== null) {
+        clearTimeout(this.timerId);
+        this.timerId = null;
       }
       return;
     }

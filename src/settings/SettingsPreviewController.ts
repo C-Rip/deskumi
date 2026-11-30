@@ -90,6 +90,13 @@ export class SettingsPreviewController {
     );
   }
 
+  public cancelPendingOffsetSave(): void {
+    if (this.offsetDebounceTimeout !== null) {
+      clearTimeout(this.offsetDebounceTimeout);
+      this.offsetDebounceTimeout = null;
+    }
+  }
+
   public dispose(): void {
     this.detachWindowListeners();
     if (this.offsetDebounceTimeout !== null) {
@@ -121,7 +128,7 @@ export class SettingsPreviewController {
         this.guidesToggleBtn.classList.toggle("active", this.showGuides);
       }
       if (this.previewGuide) {
-        this.previewGuide.style.display = this.showGuides ? "flex" : "none";
+        this.previewGuide.classList.toggle("guides-hidden", !this.showGuides);
       }
       if (this.guideLineVEl) {
         this.guideLineVEl.style.display = this.showGuides ? "block" : "none";

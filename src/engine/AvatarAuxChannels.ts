@@ -173,7 +173,7 @@ export class AvatarAuxChannels {
       out.push({ name: reactionExpr.preset, weight: reactionExpr.weight });
     } else if (activeExpr?.kind === "expression") {
       out.push({ name: activeExpr.name, weight: activeExpr.intensity });
-    } else if (activeExpr?.kind === "reaction") {
+    } else if (!this.reactionSystem && activeExpr?.kind === "reaction") {
       out.push({
         name: reactionPresetForName(activeExpr.name),
         weight: activeExpr.intensity

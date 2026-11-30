@@ -32,6 +32,7 @@ export class RegisteredAnimationResolver {
   private readonly animationsById = new Map<string, RegisteredAnimation>();
   private readonly cache = new Map<string, VRMAnimation>();
   private readonly inFlight = new Map<string, Promise<VRMAnimation | null>>();
+  private readonly generations = new Map<string, number>();
 
   constructor(options: RegisteredAnimationResolverOptions = {}) {
     this.listAnimations = options.listAnimations ?? listRegisteredAnimations;
@@ -66,9 +67,13 @@ export class RegisteredAnimationResolver {
 
   public invalidate(id?: string): void {
     if (id !== undefined) {
+      this.generations.set(id, (this.generations.get(id) ?? 0) + 1);
       this.cache.delete(id);
       this.inFlight.delete(id);
       return;
+    }
+    for (const key of new Set([...this.animationsById.keys(), ...this.cache.keys(), ...this.inFlight.keys()])) {
+      this.generations.set(key, (this.generations.get(key) ?? 0) + 1);
     }
     this.cache.clear();
     this.inFlight.clear();
@@ -101,8 +106,11 @@ export class RegisteredAnimationResolver {
       return await existingPromise;
     }
 
-    const loadPromise = this.loadAndParse(id).finally(() => {
-      this.inFlight.delete(id);
+    const gen = this.generations.get(id) ?? 0;
+    const loadPromise = this.loadAndParse(id, gen).finally(() => {
+      if (this.inFlight.get(id) === loadPromise) {
+        this.inFlight.delete(id);
+      }
     });
     this.inFlight.set(id, loadPromise);
     return await loadPromise;
@@ -121,20 +129,29 @@ export class RegisteredAnimationResolver {
   }
 
   public dispose(): void {
+    this.invalidate();
     this.animationsById.clear();
-    this.cache.clear();
-    this.inFlight.clear();
   }
 
-  private async loadAndParse(id: string): Promise<VRMAnimation | null> {
+  private async loadAndParse(
+    id: string,
+    gen: number
+  ): Promise<VRMAnimation | null> {
     if (!this.animationsById.has(id)) {
       return null;
     }
     const bytes = await this.readAnimationBytes(id);
+    if ((this.generations.get(id) ?? 0) !== gen) {
+      return null;
+    }
     const copy = new Uint8Array(bytes.byteLength);
     copy.set(bytes);
     const parsed = await this.parseVrma(copy.buffer);
-    if (this.cacheParsed && this.animationsById.has(id)) {
+    if (
+      this.cacheParsed &&
+      this.animationsById.has(id) &&
+      (this.generations.get(id) ?? 0) === gen
+    ) {
       this.cache.set(id, parsed);
     }
     return parsed;

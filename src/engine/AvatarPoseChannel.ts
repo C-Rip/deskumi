@@ -130,6 +130,9 @@ export class AvatarPoseChannel {
     item.loadToken = token;
     if (!this.resolveAnimation) {
       item.loadSettled = true;
+      if (item.durationMs === undefined) {
+        this.onFailed(item, token);
+      }
       return;
     }
     try {
@@ -159,8 +162,14 @@ export class AvatarPoseChannel {
       return;
     }
     item.loadSettled = true;
-    if (!anim || !this.animationSystem) {
-      if (!anim) this.onFailed(item, token);
+    if (!anim) {
+      this.onFailed(item, token);
+      return;
+    }
+    if (!this.animationSystem) {
+      if (item.durationMs === undefined) {
+        this.onFailed(item, token);
+      }
       return;
     }
     this.animationSystem.vrmaPlayer.play(anim, {

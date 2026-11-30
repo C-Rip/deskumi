@@ -183,27 +183,27 @@ fn emit_window_focus_event(metadata: &WindowFocusMetadata) {
 /// Stores sanitized window focus metadata under the active [`FocusMetadataMode`].
 /// Returns `true` if a non-empty focus entry changed and was stored/emitted.
 pub fn update_window_focus(raw_app_id: &str, raw_title: &str) -> bool {
-    let mode = current_focus_metadata_mode();
-    if mode == FocusMetadataMode::Off {
-        return false;
-    }
-
-    let next = filter_window_focus(mode, raw_app_id, raw_title);
-    let changed = {
+    let to_emit = {
         let Ok(mut guard) = LATEST_WINDOW_FOCUS.lock() else {
             return false;
         };
+        let mode = current_focus_metadata_mode();
+        if mode == FocusMetadataMode::Off {
+            return false;
+        }
+        let next = filter_window_focus(mode, raw_app_id, raw_title);
         if *guard == next {
             return false;
         }
         *guard = next.clone();
-        next.is_some()
+        next
     };
 
-    if let Some(ref metadata) = next {
+    if let Some(ref metadata) = to_emit {
         emit_window_focus_event(metadata);
+        return true;
     }
-    changed
+    false
 }
 
 /// Returns the latest sanitized window focus metadata permitted by [`current_focus_metadata_mode`].
@@ -691,21 +691,23 @@ function onWindowActivated(w) {
     clearActiveWindow();
     return;
   }
-  if (trackedWin && trackedWin !== w) {
-    disconnectTrackedWindow(trackedWin);
-  }
-  trackedWin = w;
-  if (trackedWin.frameGeometryChanged) {
-    trackedWin.frameGeometryChanged.connect(onTrackedGeometryChanged);
-  }
-  if (trackedWin.minimizedChanged) {
-    trackedWin.minimizedChanged.connect(onTrackedStateChanged);
-  }
-  if (trackedWin.fullScreenChanged) {
-    trackedWin.fullScreenChanged.connect(onTrackedStateChanged);
-  }
-  if (trackedWin.closed) {
-    trackedWin.closed.connect(onTrackedClosed);
+  if (trackedWin !== w) {
+    if (trackedWin) {
+      disconnectTrackedWindow(trackedWin);
+    }
+    trackedWin = w;
+    if (trackedWin.frameGeometryChanged) {
+      trackedWin.frameGeometryChanged.connect(onTrackedGeometryChanged);
+    }
+    if (trackedWin.minimizedChanged) {
+      trackedWin.minimizedChanged.connect(onTrackedStateChanged);
+    }
+    if (trackedWin.fullScreenChanged) {
+      trackedWin.fullScreenChanged.connect(onTrackedStateChanged);
+    }
+    if (trackedWin.closed) {
+      trackedWin.closed.connect(onTrackedClosed);
+    }
   }
   lastWinSent = 0;
   reportActiveWindow(trackedWin);
@@ -809,6 +811,9 @@ refreshFocusMetadataMode(function () {
             },
             |_conn, name| {
                 log::info!("Acquired D-Bus name: {name}");
+                std::thread::spawn(|| {
+                    try_load_kwin_script();
+                });
             },
             |_conn, name| {
                 BRIDGE_ACTIVE.store(false, Ordering::SeqCst);
@@ -842,17 +847,48 @@ refreshFocusMetadataMode(function () {
         }
     }
 
-    fn script_file_path() -> PathBuf {
+    fn script_file_path() -> Result<PathBuf, std::io::Error> {
+        use std::os::unix::fs::DirBuilderExt;
         let base = std::env::var_os("XDG_RUNTIME_DIR")
+            .filter(|v| !v.is_empty())
             .map(PathBuf::from)
             .unwrap_or_else(std::env::temp_dir);
-        base.join("deskumi-kwin-cursor-bridge.js")
+        let dir = base.join(format!("deskumi-{}", std::process::id()));
+        if !dir.exists() {
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(&dir)?;
+        }
+        Ok(dir.join("deskumi-kwin-cursor-bridge.js"))
     }
+
+    fn write_script_atomic(path: &PathBuf, content: &str) -> Result<(), std::io::Error> {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let tmp_path = path.with_extension("js.tmp");
+        let _ = std::fs::remove_file(&tmp_path);
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp_path)?;
+        file.write_all(content.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp_path, path)?;
+        Ok(())
+    }
+
+    static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 
     fn try_load_kwin_script() {
         let Ok(_guard) = KWIN_LOAD_LOCK.lock() else {
             return;
         };
+        if SHUTTING_DOWN.load(Ordering::SeqCst) {
+            return;
+        }
 
         if std::env::var_os("WAYLAND_DISPLAY").is_none() {
             return;
@@ -876,8 +912,14 @@ refreshFocusMetadataMode(function () {
             gio::Cancellable::NONE,
         );
 
-        let path = script_file_path();
-        if let Err(e) = std::fs::write(&path, build_kwin_script()) {
+        let path = match script_file_path() {
+            Ok(p) => p,
+            Err(e) => {
+                log::warn!("Failed to prepare KWin cursor bridge script directory: {e}");
+                return;
+            }
+        };
+        if let Err(e) = write_script_atomic(&path, &build_kwin_script()) {
             log::warn!("Failed to write KWin cursor bridge script: {e}");
             return;
         }
@@ -932,11 +974,12 @@ refreshFocusMetadataMode(function () {
 
     pub fn init() {
         start_dbus_service();
-        try_load_kwin_script();
     }
 
     pub fn shutdown() {
+        SHUTTING_DOWN.store(true, Ordering::SeqCst);
         BRIDGE_ACTIVE.store(false, Ordering::SeqCst);
+        let _guard = KWIN_LOAD_LOCK.lock().ok();
         let was_kwin_loaded = KWIN_SCRIPT_LOADED.swap(false, Ordering::SeqCst);
         if was_kwin_loaded {
             if let Ok(conn) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {

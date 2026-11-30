@@ -144,6 +144,7 @@ export class AudioOutput {
     if (
       this.isDisposed ||
       this.ctx?.state !== "running" ||
+      this.streamOpen ||
       this.activeSources.size > 0 ||
       this.pendingAsyncOps > 0
     ) {
@@ -213,7 +214,7 @@ export class AudioOutput {
       this.activeSources,
       () => this.handleSourceEnded(onEnded)
     );
-    if (scheduled.hadUnderrun && !this.inUnderrun) {
+    if (this.streamOpen && scheduled.hadUnderrun && !this.inUnderrun) {
       this.inUnderrun = true;
       for (const listener of this.underrunListeners) listener();
     }
@@ -261,8 +262,12 @@ export class AudioOutput {
     onEnded?.();
     if (this.activeSources.size > 0) return;
     if (this.streamOpen) {
-      this.inUnderrun = true;
-      for (const listener of this.underrunListeners) listener();
+      if (!this.inUnderrun) {
+        this.inUnderrun = true;
+        for (const listener of this.underrunListeners) listener();
+      }
+    } else {
+      this.nextScheduledTime = null;
     }
     this.scheduleSuspendIfIdle();
   }
@@ -272,6 +277,7 @@ export class AudioOutput {
     const busy =
       this.isDisposed ||
       this.ctx?.state !== "running" ||
+      this.streamOpen ||
       this.activeSources.size > 0 ||
       this.pendingAsyncOps > 0;
     if (busy) return;

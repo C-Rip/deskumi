@@ -236,7 +236,7 @@ export class ReactionSystem implements System {
   }
 
   update(dt: number): void {
-    if (!this.activeReaction) {
+    if (!this.activeReaction || !Number.isFinite(dt) || dt <= 0) {
       return;
     }
 

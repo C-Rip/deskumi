@@ -241,19 +241,24 @@ export class SettingsPanel {
 
   public async handleResetPosition(): Promise<void> {
     await this.updateSectionConfig({ windowX: null, windowY: null });
+    await this.onEmit("reset-window-position", {});
     this.toast.show(this.refs?.toastEl, "Posición restablecida al centro");
   }
 
   public async handleResetDefaults(): Promise<void> {
     try {
+      this.debouncer.dispose();
+      this.previewController.cancelPendingOffsetSave();
       const prevAnimations = this.config.registeredAnimations;
       this.config = cloneAppConfig(DEFAULT_CONFIG);
       await this.configManager.saveConfig(this.config);
       this.syncUI();
       this.previewController.updateGuide(this.config);
+      await this.previewController.loadModel(this.config);
       await this.bridgeSection?.resetToDefaults();
       await this.pluginsSection?.resetToDefaults(prevAnimations);
       await this.emitUpdate();
+      await this.onEmit("reset-window-position", {});
       this.toast.show(
         this.refs?.toastEl,
         "Valores predeterminados restaurados"
@@ -265,6 +270,10 @@ export class SettingsPanel {
 
   public async handleSaveAndClose(): Promise<void> {
     try {
+      // Preserve any window position saved by dragging the main window while Settings was open
+      const latest = await this.configManager.load();
+      this.config.windowX = latest.windowX;
+      this.config.windowY = latest.windowY;
       await this.configManager.saveConfig(this.config);
       await this.emitUpdate();
       await closeSettingsWindow(this.onEmit);

@@ -28,6 +28,7 @@ export interface AppRuntimeState {
   avatarController?: AvatarController;
   runtimeIntegrations?: RuntimeIntegrations;
   activeAvatarPath: string | null;
+  avatarLoadSeq?: number;
   configuredFrameSize: FrameSize;
   activeScale: number;
   activeOffsetY: number;
@@ -98,9 +99,11 @@ async function applySettingsUpdate(
     newConfig.avatarPath !== undefined &&
     newConfig.avatarPath !== state.activeAvatarPath
   ) {
-    state.activeAvatarPath = newConfig.avatarPath;
-    if (newConfig.avatarPath === null) {
-      void clearAvatar(
+    const targetPath = newConfig.avatarPath;
+    const loadSeq = (state.avatarLoadSeq = (state.avatarLoadSeq ?? 0) + 1);
+    if (targetPath === null) {
+      state.activeAvatarPath = null;
+      await clearAvatar(
         sceneManager,
         () => state.avatarContext,
         (ctx) => {
@@ -110,7 +113,11 @@ async function applySettingsUpdate(
       );
     } else {
       try {
-        const { vrm, blobUrl } = await loadAvatarModel(newConfig.avatarPath);
+        const { vrm, blobUrl } = await loadAvatarModel(targetPath);
+        if (loadSeq !== state.avatarLoadSeq) {
+          if (blobUrl) URL.revokeObjectURL(blobUrl);
+          return;
+        }
         if (state.avatarContext) {
           teardownAvatarContext(state.avatarContext, sceneManager);
         }
@@ -120,6 +127,7 @@ async function applySettingsUpdate(
           blobUrl,
           state.avatarController
         );
+        state.activeAvatarPath = targetPath;
         applyAvatarTransform(state.avatarContext, nextScale, nextOffsetY);
       } catch (err) {
         console.warn(
@@ -130,28 +138,17 @@ async function applySettingsUpdate(
     }
   }
 
-  // 5. Reset Window Position if requested
-  if (newConfig.windowX === null && newConfig.windowY === null) {
-    try {
-      const win = getCurrentWindow();
-      await win.center();
-      console.log("[deskumi] Window position centered on reset");
-    } catch (err) {
-      console.warn("[deskumi] Failed to center window on reset:", err);
-    }
-  }
-
-  // 6. Update Developer Debug Overlay
+  // 5. Update Developer Debug Overlay
   if (typeof newConfig.debugOverlay === "boolean") {
     debugOverlay.setEnabled(newConfig.debugOverlay);
   }
 
-  // 7. Update Window Interaction (perch atop active window)
+  // 6. Update Window Interaction (perch atop active window)
   if (typeof newConfig.windowInteraction === "boolean") {
     windowPerchController.setEnabled(newConfig.windowInteraction);
   }
 
-  // 8. Live-sync local bridge, registered animations, and sandboxed plugins
+  // 7. Live-sync local bridge, registered animations, and sandboxed plugins
   if (state.runtimeIntegrations) {
     void state.runtimeIntegrations.syncConfig(newConfig);
   }
@@ -175,13 +172,18 @@ export function setupAppListeners(deps: AppListenersDeps): () => void {
           state.avatarContext = ctx;
         },
         state.avatarController
-      );
+      ).then((switched) => {
+        if (switched) {
+          state.activeAvatarPath = defaultConfigManager.get().avatarPath;
+        }
+      });
     })
   );
 
   unlistenPromises.push(
     listenTauriEvent("tray-request-clear-avatar", () => {
       console.log("[deskumi] Received tray-request-clear-avatar event");
+      state.activeAvatarPath = null;
       void clearAvatar(
         sceneManager,
         () => state.avatarContext,
@@ -235,6 +237,20 @@ export function setupAppListeners(deps: AppListenersDeps): () => void {
   unlistenPromises.push(
     listenTauriEvent<AppConfig>("settings-updated", (newConfig) => {
       void applySettingsUpdate(deps, newConfig);
+    })
+  );
+
+  unlistenPromises.push(
+    listenTauriEvent("reset-window-position", () => {
+      void (async () => {
+        try {
+          const win = getCurrentWindow();
+          await win.center();
+          console.log("[deskumi] Window position centered on explicit reset");
+        } catch (err) {
+          console.warn("[deskumi] Failed to center window on reset:", err);
+        }
+      })();
     })
   );
 

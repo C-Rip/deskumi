@@ -195,10 +195,20 @@ export async function saveWindowPosition(
 
   try {
     const win = getCurrentWindow();
-    const pos = await win.innerPosition();
-    await configManager.set("windowX", pos.x);
-    await configManager.set("windowY", pos.y);
-    console.log(`[deskumi] Saved window position: (${pos.x}, ${pos.y})`);
+    const [pos, scaleFactor] = await Promise.all([
+      win.innerPosition(),
+      typeof win.scaleFactor === "function" ? win.scaleFactor() : Promise.resolve(1)
+    ]);
+    const factor = Number.isFinite(scaleFactor) && scaleFactor > 0 ? scaleFactor : 1;
+    const logical =
+      typeof pos.toLogical === "function"
+        ? pos.toLogical(factor)
+        : { x: Math.round(pos.x / factor), y: Math.round(pos.y / factor) };
+    await configManager.set("windowX", logical.x);
+    await configManager.set("windowY", logical.y);
+    console.log(
+      `[deskumi] Saved logical window position: (${logical.x}, ${logical.y}) [scale=${factor}]`
+    );
   } catch (err: unknown) {
     console.warn("[deskumi] Failed to query and save window position:", err);
   }

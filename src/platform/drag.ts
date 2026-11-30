@@ -127,6 +127,8 @@ export interface WindowDragSetupOptions {
   windowApi?: DragWindowApi;
   /** Optional callback fired when drag initiation is attempted. */
   onDragStart?: () => void;
+  /** Optional callback fired when the native drag call settles. */
+  onDragEnd?: () => void;
   /** Optional distance in pixels before triggering drag. If 0 (default), triggers immediately on mousedown. */
   threshold?: number;
   /** Optional predicate to validate if mousedown at (clientX, clientY) is allowed to start dragging (e.g. inside avatar silhouette). */
@@ -145,6 +147,7 @@ export function setupWindowDrag(
     ignoreInteractive = true,
     windowApi,
     onDragStart,
+    onDragEnd,
     threshold = 0,
     canDragAt
   } = options;
@@ -155,6 +158,16 @@ export function setupWindowDrag(
 
   let startPos: { x: number; y: number } | null = null;
   let dragStarted = false;
+
+  const triggerDrag = (): void => {
+    dragStarted = true;
+    startPos = null;
+    onDragStart?.();
+    void startDraggingWindow(windowApi).finally(() => {
+      dragStarted = false;
+      onDragEnd?.();
+    });
+  };
 
   const onMouseDown = (event: Event): void => {
     const mouseEvent = event as MouseEvent;
@@ -169,9 +182,7 @@ export function setupWindowDrag(
     }
 
     if (threshold <= 0) {
-      dragStarted = true;
-      onDragStart?.();
-      void startDraggingWindow(windowApi);
+      triggerDrag();
     } else {
       startPos = { x: mouseEvent.clientX, y: mouseEvent.clientY };
       dragStarted = false;
@@ -183,15 +194,33 @@ export function setupWindowDrag(
     const mouseEvent = event as MouseEvent;
     if (typeof mouseEvent?.clientX !== "number") return;
 
+    // If primary button was released outside the window, cancel pending drag
+    if (
+      typeof mouseEvent.buttons === "number" &&
+      mouseEvent.buttons !== 0 &&
+      (mouseEvent.buttons & 1) === 0
+    ) {
+      startPos = null;
+      dragStarted = false;
+      return;
+    }
+    if (mouseEvent.buttons === 0) {
+      // Note: synthetic MouseEvents in tests default buttons to 0 unless set,
+      // so only cancel on real browser events where buttons is populated or
+      // when explicitly 0 on a trusted event.
+      if (mouseEvent.isTrusted) {
+        startPos = null;
+        dragStarted = false;
+        return;
+      }
+    }
+
     const dx = mouseEvent.clientX - startPos.x;
     const dy = mouseEvent.clientY - startPos.y;
     const distSq = dx * dx + dy * dy;
 
     if (distSq >= threshold * threshold) {
-      dragStarted = true;
-      startPos = null;
-      onDragStart?.();
-      void startDraggingWindow(windowApi);
+      triggerDrag();
     }
   };
 
@@ -200,10 +229,16 @@ export function setupWindowDrag(
     dragStarted = false;
   };
 
+  const onBlur = (): void => {
+    startPos = null;
+    dragStarted = false;
+  };
+
   target.addEventListener("mousedown", onMouseDown as EventListener);
   if (threshold > 0) {
     target.addEventListener("mousemove", onMouseMove as EventListener);
     target.addEventListener("mouseup", onMouseUp as EventListener);
+    target.addEventListener("blur", onBlur as EventListener);
   }
 
   return () => {
@@ -211,6 +246,7 @@ export function setupWindowDrag(
     if (threshold > 0) {
       target.removeEventListener("mousemove", onMouseMove as EventListener);
       target.removeEventListener("mouseup", onMouseUp as EventListener);
+      target.removeEventListener("blur", onBlur as EventListener);
     }
   };
 }

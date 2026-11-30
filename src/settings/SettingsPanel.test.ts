@@ -222,9 +222,11 @@ describe("SettingsPanel", () => {
     await panel.handleResetPosition();
     expect(panel.getConfig().windowX).toBeNull();
     expect(panel.getConfig().windowY).toBeNull();
-    expect(emittedEvents).toHaveLength(1);
+    expect(emittedEvents).toHaveLength(2);
+    expect(emittedEvents[0].event).toBe("settings-updated");
     expect((emittedEvents[0].payload as AppConfig).windowX).toBeNull();
     expect((emittedEvents[0].payload as AppConfig).windowY).toBeNull();
+    expect(emittedEvents[1].event).toBe("reset-window-position");
   });
 
   it("renders unavailable notices when localBridge and plugins caps are false", async () => {

@@ -20,6 +20,7 @@ function createFallbackRenderer(): THREE.WebGLRenderer {
 
   return {
     domElement: dummyCanvas,
+    clear: () => {},
     render: () => {},
     setSize: () => {},
     setClearColor: () => {},

@@ -43,6 +43,8 @@ export class PreviewStage {
   private currentOffsetY = 0;
 
   private readonly headPosTemp = new THREE.Vector3();
+  private disposed = false;
+  private loadSeq = 0;
 
   public async init(
     canvas: HTMLCanvasElement | null,
@@ -50,6 +52,9 @@ export class PreviewStage {
     guideDimTextEl: HTMLElement | null,
     config: PreviewStageConfig
   ): Promise<void> {
+    this.dispose();
+    this.disposed = false;
+
     this.canvas = canvas;
     this.guideEl = guideEl;
     this.guideDimTextEl = guideDimTextEl;
@@ -84,6 +89,7 @@ export class PreviewStage {
     this.scene.add(dirLight);
 
     await this.loadModel(config);
+    if (this.disposed || !this.guideEl) return;
     this.updateGuide(config.frameWidth, config.frameHeight);
 
     const stageEl = this.guideEl.parentElement;
@@ -96,6 +102,7 @@ export class PreviewStage {
     }
 
     const renderLoop = () => {
+      if (this.disposed) return;
       if (this.renderer && this.scene && this.camera) {
         if (this.lookAt) {
           this.lookAt.update(0.016);
@@ -111,7 +118,8 @@ export class PreviewStage {
   }
 
   public async loadModel(config: PreviewStageConfig): Promise<void> {
-    if (!this.scene || !this.camera) return;
+    if (this.disposed || !this.scene || !this.camera) return;
+    const seq = ++this.loadSeq;
 
     if (this.lookAt) {
       this.lookAt.dispose();
@@ -129,6 +137,10 @@ export class PreviewStage {
     const modelSource = config.avatarPath || sampleAvatarUrl;
     try {
       const { vrm, blobUrl } = await loadAvatarModel(modelSource);
+      if (this.disposed || seq !== this.loadSeq || !this.scene || !this.camera) {
+        if (blobUrl) URL.revokeObjectURL(blobUrl);
+        return;
+      }
       this.vrm = vrm;
       this.blobUrl = blobUrl;
       this.scene.add(vrm.scene);
@@ -284,6 +296,8 @@ export class PreviewStage {
   }
 
   public dispose(): void {
+    this.disposed = true;
+    this.loadSeq++;
     if (this.stageResizeObserver) {
       this.stageResizeObserver.disconnect();
       this.stageResizeObserver = null;
